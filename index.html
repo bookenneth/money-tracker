@@ -135,7 +135,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
 <main>
   <section id="v-home">
     <div class="hero">
-      <small>Net worth (investments counted at the amount put in)</small>
+      <small>Net worth (investments and property counted at the amount paid)</small>
       <div class="big" id="networth">RM 0.00</div>
       <div class="split" id="split"></div>
       <div class="legend" id="legend"></div>
@@ -277,7 +277,8 @@ const GROUPS={
   'Food & drinks':['Breakfast','Lunch','Dinner','Supper','Hawker & mamak','Restaurant','Coffee & tea','Bubble tea & desserts','Snacks','Food delivery','Drinks & alcohol'],
   'Groceries':['Supermarket','Wet market','Convenience store','Household supplies','Toiletries'],
   'Transport':['Petrol','Toll','Parking','Grab & e-hailing','Taxi','LRT, MRT & bus','Train & ETS','Car loan','Car service & repair','Tyres & battery','Road tax','Car wash','Summons & fines','Motorbike'],
-  'Housing':['Rent','Home loan','Maintenance & sinking fund','Quit rent & assessment','Repairs & renovation','Furniture & appliances','Cleaner & helper','Pest control'],
+  'Property (investment)':['House loan repayment','Office loan repayment','Down payment','Legal fees & stamp duty'],
+  'Housing':['Rent','Maintenance & sinking fund','Quit rent & assessment','Repairs & renovation','Furniture & appliances','Cleaner & helper','Pest control'],
   'Bills & utilities':['Electricity','Water','Sewerage','Gas','Home internet','Mobile plan','Streaming','Apps & software','Cloud storage','Astro & TV'],
   'Health & fitness':['Clinic & doctor','Hospital','Medicine & pharmacy','Dental','Eye care & glasses','Vitamins & supplements','Gym & classes','Sports','Massage & spa'],
   'Insurance':['Life insurance','Medical insurance','Car insurance','Home insurance','Takaful','Travel insurance'],
@@ -292,8 +293,9 @@ const GROUPS={
   'Others':['Others','Lost or unknown']
 };
 const GNAMES=Object.keys(GROUPS);
-const groupOf=c=>GNAMES.find(g=>GROUPS[g].includes(c))||(GROUPS[c]?c:'Others');
+const groupOf=c=>c==='Home loan'?'Property (investment)':GNAMES.find(g=>GROUPS[g].includes(c))||(GROUPS[c]?c:'Others');
 const gcol=c=>CATCOL[GNAMES.indexOf(groupOf(c))%CATCOL.length];
+const isProp=t=>t.type==='expense'&&groupOf(t.category)==='Property (investment)';
 const isIns=t=>t.type==='expense'&&groupOf(t.category)==='Insurance';
 const catsOf=t=>t==='expense'?GNAMES.flatMap(g=>GROUPS[g]):CATS[t]||[];
 const CATS={
@@ -339,6 +341,7 @@ function txLine(t){
   const a=acct(t.account)?.name||'Deleted account', to=acct(t.to)?.name||'Deleted account';
   let ic,col,title,sub,amt,cls;
   if(t.type==='income'){col='#4fc1c6';ic='+';title=t.category||'Income';sub=a;amt='+'+money(t.amount);cls='pos'}
+  else if(isProp(t)){col='#f7e463';ic=(t.category||'?')[0];title=t.category||'Property';sub='Property investment · '+a;amt=money(t.amount);cls='tr'}
   else if(isIns(t)){col='#d7a1f5';ic=(t.category||'?')[0];title=t.category||'Insurance';sub='Protection · '+a;amt=money(t.amount);cls='ins'}
   else if(t.type==='expense'){col=gcol(t.category);ic=(t.category||'?')[0];title=t.category||'Expense';sub=groupOf(t.category)+' · '+a;amt='−'+money(t.amount);cls='neg'}
   else if(t.type==='transfer'){col='#f7e463';ic='⇄';title=isInv(t.to)?'Invested':isInv(t.account)?'Withdrawn from investment':acct(t.to)?.kind==='card'?'Card bill paid':'Transfer';sub=a+' → '+to;amt=money(t.amount);cls='tr'}
@@ -352,17 +355,19 @@ function render(){
   $('mlabel').textContent=mLabel(month);
   const b=balances();
   const tot={cash:0,bank:0,investment:0,card:0};S.accounts.forEach(a=>tot[a.kind]=(tot[a.kind]||0)+(b[a.id]||0));
-  const nw=tot.cash+tot.bank+tot.investment+tot.card;
+  const prop=S.tx.reduce((s,t)=>s+(isProp(t)?+t.amount||0:0),0);
+  const nw=tot.cash+tot.bank+tot.investment+tot.card+prop;
   $('networth').textContent=money(nw);
   const pos=Object.values(tot).reduce((s,v)=>s+Math.max(v,0),0)||1;
   $('split').innerHTML=['cash','bank','investment'].map(k=>`<i style="width:${Math.max(tot[k],0)/pos*100}%;background:${KIND[k].c}"></i>`).join('');
-  $('legend').innerHTML=['cash','bank','investment'].map(k=>`<span><span class="dot" style="background:${KIND[k].c}"></span>${KIND[k].n} <b>${esc(money(tot[k]))}</b></span>`).join('')+(S.accounts.some(a=>a.kind==='card')?`<span><span class="dot" style="background:${KIND.card.c}"></span>Credit card owed <b>${esc(money(Math.max(-tot.card,0)))}</b></span>`:'');
+  $('legend').innerHTML=['cash','bank','investment'].map(k=>`<span><span class="dot" style="background:${KIND[k].c}"></span>${KIND[k].n} <b>${esc(money(tot[k]))}</b></span>`).join('')+(prop?`<span><span class="dot" style="background:#ffd27a"></span>Property paid so far <b>${esc(money(prop))}</b></span>`:'')+(S.accounts.some(a=>a.kind==='card')?`<span><span class="dot" style="background:${KIND.card.c}"></span>Credit card owed <b>${esc(money(Math.max(-tot.card,0)))}</b></span>`:'');
   $('setupBox').hidden=S.accounts.length>0||!ready;
 
   const mt=S.tx.filter(t=>(t.date||'').startsWith(month));
   let inc=0,out=0,inv=0,ins=0,gain=0;const byCat={};
   mt.forEach(t=>{const a=+t.amount||0;
     if(t.type==='income')inc+=a;
+    else if(isProp(t))inv+=a;
     else if(isIns(t))ins+=a;
     else if(t.type==='expense'){out+=a;const g=groupOf(t.category);(byCat[g]=byCat[g]||{v:0,s:{}}).v+=a;byCat[g].s[t.category||'Others']=(byCat[g].s[t.category||'Others']||0)+a}
     else if(t.type==='transfer'){if(isInv(t.to)&&!isInv(t.account))inv+=a;else if(isInv(t.account)&&!isInv(t.to))inv-=a}
@@ -378,7 +383,7 @@ function render(){
   // records
   $('filters').innerHTML=[['all','All'],['expense','Expenses'],['income','Income'],['transfer','Transfers & invest'],['ins','Insurance']].map(([k,n])=>`<button class="chip" data-f="${k}" aria-pressed="${filter===k}">${n}</button>`).join('');
   const q=$('q').value.trim().toLowerCase();
-  const list=sortTx(mt.filter(t=>(filter==='all'||(filter==='ins'?isIns(t):filter==='expense'?t.type==='expense'&&!isIns(t):t.type===filter))&&(!q||[t.note,t.category,acct(t.account)?.name,acct(t.to)?.name].join(' ').toLowerCase().includes(q))));
+  const list=sortTx(mt.filter(t=>(filter==='all'||(filter==='ins'?isIns(t):filter==='expense'?t.type==='expense'&&!isIns(t)&&!isProp(t):filter==='transfer'?t.type==='transfer'||isProp(t):t.type===filter))&&(!q||[t.note,t.category,acct(t.account)?.name,acct(t.to)?.name].join(' ').toLowerCase().includes(q))));
   const days={};list.forEach(t=>(days[t.date]=days[t.date]||[]).push(t));
   $('records').innerHTML=list.length?Object.entries(days).map(([d,ts])=>{
     const net=ts.reduce((s,t)=>s+(t.type==='income'?+t.amount:t.type==='expense'&&!isIns(t)?-t.amount:0),0);
@@ -391,7 +396,7 @@ function render(){
 
 /* ---------- calendar ---------- */
 function totals(list){let inc=0,out=0,inv=0,ins=0;list.forEach(t=>{const a=+t.amount||0;
-  if(t.type==='income')inc+=a;else if(isIns(t))ins+=a;else if(t.type==='expense')out+=a;
+  if(t.type==='income')inc+=a;else if(isProp(t))inv+=a;else if(isIns(t))ins+=a;else if(t.type==='expense')out+=a;
   else if(t.type==='transfer'){if(isInv(t.to)&&!isInv(t.account))inv+=a;else if(isInv(t.account)&&!isInv(t.to))inv-=a}});return{inc,out,inv,ins}}
 const short=n=>{n=Math.abs(n);return n>=10000?(n/1000).toFixed(0)+'k':n>=1000?(n/1000).toFixed(1)+'k':String(Math.round(n))};
 function renderCal(){
@@ -459,7 +464,7 @@ function paintTx(){
   $('acctLbl').textContent=t==='transfer'?'From account':'Account';
   const chip=(c,k)=>`<button type="button" class="chip" data-${k}="${esc(c)}" aria-pressed="${(k==='g'?draft.group:draft.category)===c}">${esc(c)}</button>`;
   if(t==='expense'){if(!draft.group&&draft.category)draft.group=groupOf(draft.category);
-    $('fCats').innerHTML=GNAMES.map(g=>chip(g,'g')).join('')+(draft.group?`<div class="subhead">${esc(draft.group)}: pick one${draft.group==='Insurance'?' (counted as protection, not spending)':''}</div>`+GROUPS[draft.group].map(c=>chip(c,'c')).join(''):'');}
+    $('fCats').innerHTML=GNAMES.map(g=>chip(g,'g')).join('')+(draft.group?`<div class="subhead">${esc(draft.group)}: pick one${draft.group==='Insurance'?' (counted as protection, not spending)':draft.group==='Property (investment)'?' (counted as invested, not spending)':''}</div>`+GROUPS[draft.group].map(c=>chip(c,'c')).join(''):'');}
   else if(!adj){$('fCats').innerHTML=(CATS[t]||[]).map(c=>chip(c,'c')).join('')}
   opts($('fAcct'),draft.account);
   if(t==='transfer'){const def=draft.to||S.accounts.find(a=>a.kind==='investment'&&a.id!==$('fAcct').value)?.id;opts($('fTo'),def,$('fAcct').value)}
@@ -590,7 +595,7 @@ $('bkFile').onchange=async()=>{const f=$('bkFile').files[0];if(!f)return;
   catch{pending=null;$('copyMsg').textContent='That file is not a Money tracker backup.'}};
 $('csvSave').onclick=()=>{
   const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
-  const rows=[['Date','Type','Group','Category','Amount (RM)','Account','To account','Note']].concat(sortTx(S.tx).map(t=>[t.date,isIns(t)?'insurance':t.type,t.type==='expense'?groupOf(t.category):'',t.category||'',t.amount,acct(t.account)?.name||'',acct(t.to)?.name||'',t.note||'']));
+  const rows=[['Date','Type','Group','Category','Amount (RM)','Account','To account','Note']].concat(sortTx(S.tx).map(t=>[t.date,isIns(t)?'insurance':isProp(t)?'property':t.type,t.type==='expense'?groupOf(t.category):'',t.category||'',t.amount,acct(t.account)?.name||'',acct(t.to)?.name||'',t.note||'']));
   dl('money-tracker-records-'+today()+'.csv','\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n'),'text/csv');$('copyMsg').textContent=`Downloaded ${S.tx.length} records as a CSV file. It opens in Excel or Google Sheets.`
 };
 
