@@ -77,6 +77,10 @@ nav button.tab[aria-current=page]{color:var(--ink);font-weight:600}
 .seg button[data-t=transfer][aria-pressed=true]{background:var(--inv)}
 label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
 .field{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);min-height:48px}
+.scan{display:flex;gap:10px;align-items:center;margin-top:14px}
+.scan .btn{flex:1;background:var(--inv);color:#0b1433}
+.scanmsg{font-size:14px;color:var(--mute);margin-top:8px}
+.scanmsg .chip{margin:6px 6px 0 0}
 .amount{font-family:"Red Hat Display";font-size:32px;font-weight:800;padding:8px 14px}
 .cats{display:flex;flex-wrap:wrap;gap:8px}
 .subhead{flex-basis:100%;font-size:14px;color:var(--inv);margin:8px 0 0;font-weight:600}
@@ -227,6 +231,11 @@ label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
     <label for="fAmt">Amount (RM)</label>
     <input class="field amount" id="fAmt" inputmode="decimal" autocomplete="off" placeholder="0.00">
     <div id="catWrap"><label>Category</label><div class="cats" id="fCats"></div></div>
+    <div id="scanWrap" hidden>
+      <div class="scan"><button type="button" class="btn" id="scanBtn">Scan receipt for the amount</button></div>
+      <input type="file" id="scanFile" accept="image/*" capture="environment" hidden>
+      <div class="scanmsg" id="scanMsg" aria-live="polite"></div>
+    </div>
     <div class="two">
       <div><label for="fAcct" id="acctLbl">Account</label><select class="field" id="fAcct"></select></div>
       <div id="toWrap"><label for="fTo">To account</label><select class="field" id="fTo"></select></div>
@@ -439,14 +448,14 @@ function openTx(t){
   $('txTitle').textContent=t?'Edit record':'New record';
   $('fAmt').value=t?(draft.type==='adjust'?Math.abs(draft.amount):draft.amount):'';
   $('fDate').value=draft.date;$('fNote').value=draft.note||'';$('txErr').textContent='';
-  $('txDel').hidden=!t;$('txDel').textContent='Delete';armed=null;
+  $('scanMsg').textContent='';$('txDel').hidden=!t;$('txDel').textContent='Delete';armed=null;
   paintTx();$('txSheet').classList.add('open');setTimeout(()=>$('fAmt').focus(),50);snap();
 }
 function paintTx(){
   const t=draft.type,adj=t==='adjust';
   $('types').hidden=adj;
   document.querySelectorAll('#types button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));
-  $('catWrap').hidden=t==='transfer'||adj;$('toWrap').hidden=t!=='transfer';
+  $('catWrap').hidden=t==='transfer'||adj;$('scanWrap').hidden=t!=='expense';$('toWrap').hidden=t!=='transfer';
   $('acctLbl').textContent=t==='transfer'?'From account':'Account';
   const chip=(c,k)=>`<button type="button" class="chip" data-${k}="${esc(c)}" aria-pressed="${(k==='g'?draft.group:draft.category)===c}">${esc(c)}</button>`;
   if(t==='expense'){if(!draft.group&&draft.category)draft.group=groupOf(draft.category);
@@ -486,6 +495,45 @@ $('fab').onclick=()=>openTx();
 function close(){$('txSheet').classList.remove('open');$('acSheet').classList.remove('open');draft=null;acDraft=null;snap()}
 addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 const saveErr=e=>e?.code==='quota_exceeded'?'Storage is full. Delete some old records and try again.':'Could not save. Check your connection and try again.';
+
+/* ---------- receipt scan (text recognition runs on the phone) ---------- */
+const TESS='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+let tessP=null,ocr=null;
+function loadTess(){return tessP||(tessP=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=TESS;sc.onload=res;sc.onerror=()=>{tessP=null;rej()};document.head.append(sc)}))}
+function shrink(file){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{const k=Math.min(1,1800/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=img.width*k|0;c.height=img.height*k|0;const x=c.getContext('2d');x.filter='grayscale(1) contrast(1.4)';x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);res(c)};img.onerror=rej;img.src=URL.createObjectURL(file)})}
+function findTotal(text){
+  const money=/(?:RM|MYR)?\s*(\d{1,3}(?:[,\s]\d{3})+|\d+)[.,](\d{2})(?!\d)/gi;
+  const nums=l=>[...l.matchAll(money)].map(m=>parseFloat(m[1].replace(/[,\s]/g,'')+'.'+m[2])).filter(n=>n>0&&n<1e6);
+  const lines=text.split(/\n/).map(l=>l.trim()).filter(Boolean);
+  const good=/(grand\s*total|total\s*(amount|due|payable|incl|rm)?|amount\s*(due|payable)|jumlah(\s*besar)?|nett?\s*(total|amount)?|balance\s*due|to\s*pay|rounded|total)/i;
+  const bad=/(sub\s*-?\s*total|change|baki|tax|sst|gst|service\s*charge|disc|saving|qty|item|tender|cash\b|card\b|paid|points?)/i;
+  const hits=[];
+  lines.forEach((l,i)=>{if(good.test(l)&&!bad.test(l)){let n=nums(l);if(!n.length&&lines[i+1])n=nums(lines[i+1]);if(n.length)hits.push({v:n[n.length-1],l,score:(/grand|jumlah|amount\s*due|payable|rounded|nett/i.test(l)?2:1)+i/1000})}});
+  const all=[...new Set(lines.flatMap(nums))].sort((a,b)=>b-a);
+  hits.sort((a,b)=>b.score-a.score);
+  const best=hits[0]?hits[0].v:all[0];
+  const others=[...new Set([...hits.map(h=>h.v),...all])].filter(v=>v!==best).slice(0,4);
+  return{best,line:hits[0]?.l||'',others};
+}
+$('scanBtn').onclick=()=>{$('scanFile').value='';$('scanFile').click()};
+$('scanFile').onchange=async()=>{
+  const f=$('scanFile').files[0];if(!f)return;const msg=$('scanMsg');const btn=$('scanBtn');btn.disabled=true;
+  try{
+    msg.textContent='Getting the reader ready… (the first time needs internet and takes a little longer)';
+    await loadTess();
+    if(!ocr)ocr=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')msg.textContent='Reading the receipt… '+Math.round(m.progress*100)+'%'}});
+    msg.textContent='Reading the receipt…';
+    const c=await shrink(f);
+    const {data}=await ocr.recognize(c);
+    const t=findTotal(data.text||'');
+    if(!t.best){msg.textContent='Could not find an amount. Try again closer, flat and in good light, or type it in.';return}
+    $('fAmt').value=t.best.toFixed(2);snap();
+    msg.innerHTML=`Found <b>${esc(money(t.best))}</b>${t.line?' from “'+esc(t.line.slice(0,40))+'”':''}. Please check it.`+(t.others.length?`<br>Not right? Tap another: `+t.others.map(v=>`<button type="button" class="chip" data-amt="${v}">${esc(money(v))}</button>`).join(''):'');
+    $('fAmt').scrollIntoView({block:'center'});
+  }catch(e){msg.textContent='Scanning did not work this time. Check your internet the first time you use it, or type the amount in.'}
+  finally{btn.disabled=false}
+};
+$('scanMsg').addEventListener('click',e=>{const c=e.target.closest('[data-amt]');if(c){$('fAmt').value=(+c.dataset.amt).toFixed(2);snap()}});
 
 /* ---------- account sheet ---------- */
 let acDraft=null;
