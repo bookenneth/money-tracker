@@ -121,6 +121,17 @@ label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
 .pad button:disabled{opacity:.4}
 .link{color:var(--mute);margin-top:18px;min-height:44px;padding:0 12px;text-decoration:underline}
 .code{font-family:"Red Hat Display";font-size:30px;font-weight:800;letter-spacing:.08em;background:var(--card);border-radius:14px;padding:14px;margin:0 0 16px;color:var(--inv)}
+.an h2 small{font-weight:400;color:var(--mute);font-size:14px}
+.stack{display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--card);margin:10px 0 6px}
+.stack i{display:block;height:100%}
+.cmp{display:grid;gap:0;background:var(--card);border-radius:14px;overflow:hidden}
+.cmp div{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,.9fr);gap:8px;padding:11px 14px;border-bottom:1px solid var(--line);font-size:15px;align-items:baseline}
+.cmp div:last-child{border-bottom:0}
+.cmp b{text-align:right;font-weight:600}.cmp small{text-align:right;color:var(--mute);font-size:13px}
+details.grp{background:var(--card);border-radius:12px;padding:10px 12px}
+details.grp summary{list-style:none;cursor:pointer}
+details.grp summary::-webkit-details-marker{display:none}
+details.grp .sub{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute);padding:6px 0 0 4px}
 .status{font-size:12px;color:var(--mute);text-align:right}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:no-preference){.panel{animation:up .2s ease-out}@keyframes up{from{transform:translateY(40px);opacity:.5}}}
@@ -154,6 +165,7 @@ label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
     <div class="netline" id="netline"></div>
     <h2>Where the money went</h2>
     <div class="bars" id="cats"></div>
+    <div class="actions"><button class="btn alt" id="toAnalysis">See full analysis for this month and year</button></div>
     <h2>Latest</h2>
     <div class="list" id="recent"></div>
   </section>
@@ -422,6 +434,7 @@ function renderCal(){
     const max=Math.max(1,...ms.map(([,t])=>Math.max(t.inc,t.out,Math.abs(t.inv),t.ins)));
     $('calBody').innerHTML=`<div class="yr">${ms.map(([k,t])=>{const net=t.inc-t.out-t.ins;return `<button class="yrow" data-month="${k}"><div class="top"><b>${esc(new Date(k+'-01T00:00').toLocaleDateString('en-MY',{month:'long'}))}</b><span class="${net>=0?'pos':'neg'}">${t.inc||t.out||t.ins?(net>=0?'Kept ':'Overspent ')+esc(money(Math.abs(net))):'<span style="color:var(--mute)">No records</span>'}</span></div>${t.inc||t.out||t.inv||t.ins?`<div class="mini"><i style="width:${t.inc/max*100}%;background:var(--in)"></i><i style="width:${t.out/max*100}%;background:var(--out)"></i><i style="width:${Math.abs(t.inv)/max*100}%;background:var(--inv)"></i><i style="width:${t.ins/max*100}%;background:var(--ins)"></i></div>`:''}</button>`}).join('')}</div><p class="note"><span class="dot" style="background:var(--in)"></span>Income <span class="dot" style="background:var(--out);margin-left:10px"></span>Spent <span class="dot" style="background:var(--inv);margin-left:10px"></span>Invested <span class="dot" style="background:var(--ins);margin-left:10px"></span>Insurance. Tap a month to open it.</p>`;
   }
+  if(calMode!=='day')$('calBody').insertAdjacentHTML('beforeend',analysis(list,calMode));
   const t=totals(list);$('cIn').textContent=money(t.inc);$('cOut').textContent=money(t.out);$('cInv').textContent=money(t.inv);$('cIns').textContent=money(t.ins);
 }
 $('calModes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;calMode=b.dataset.m;if(calMode==='day'&&!selDay.startsWith(month))selDay=month===today().slice(0,7)?today():month+'-01';render();snap()});
@@ -430,6 +443,53 @@ $('v-calendar').addEventListener('click',e=>{
   const m=e.target.closest('[data-month]');if(m){month=m.dataset.month;calMode='month';render();snap();return}
   if(e.target.closest('#addOnDay')){openTx();draft.date=selDay;$('fDate').value=selDay}
 });
+
+/* ---------- analysis ---------- */
+function analysis(list,mode){
+  const yr=month.slice(0,4);
+  let prevKey,label,prevLabel;
+  if(mode==='month'){const[y,m]=month.split('-').map(Number);const d=new Date(y,m-2,1);prevKey=d.getFullYear()+'-'+pad(d.getMonth()+1);label=mLabel(month);prevLabel=mLabel(prevKey)}
+  else{prevKey=String(+yr-1);label=yr;prevLabel=prevKey}
+  const prev=S.tx.filter(t=>(t.date||'').startsWith(prevKey));
+  const a=totals(list),b=totals(prev);
+  const kept=x=>x.inc-x.out-x.ins-x.inv;
+  const chg=(n,o)=>{if(!o)return'';const pc=Math.round((n-o)/Math.abs(o)*100);return pc===0?'same':`${pc>0?'▲':'▼'} ${Math.abs(pc)}%`};
+  const rows=[['Income',a.inc,b.inc,'pos'],['Spent',a.out,b.out,'neg'],['Invested',a.inv,b.inv,'tr'],['Insurance',a.ins,b.ins,'ins'],['Left over',kept(a),kept(b),kept(a)>=0?'pos':'neg']];
+  const sum=(arr,key)=>{const o={};arr.forEach(([k,v])=>o[k]=(o[k]||0)+v);return Object.entries(o).sort((x,y)=>y[1]-x[1])};
+  const bars=(items,total,col)=>items.length?`<div class="bars">${items.map(([k,v],i)=>`<div class="bar"><div class="top"><span>${esc(k)}</span><span>${esc(money(v))} · ${total?Math.round(v/total*100):0}%</span></div><div class="track"><i style="width:${v/items[0][1]*100}%;background:${typeof col==='function'?col(k,i):col}"></i></div></div>`).join('')}</div>`:'<div class="list"><div class="empty">Nothing recorded.</div></div>';
+  // spending groups with subcategories
+  const sp=list.filter(t=>t.type==='expense'&&!isIns(t)&&!isProp(t));
+  const groups=sum(sp.map(t=>[groupOf(t.category),+t.amount||0]));
+  const months=mode==='year'?Math.max(1,new Set(sp.map(t=>t.date.slice(0,7))).size):1;
+  const grpHtml=groups.length?`<div class="bars">${groups.map(([g,v])=>{const subs=sum(sp.filter(t=>groupOf(t.category)===g).map(t=>[t.category||'Others',+t.amount||0]));
+    return `<details class="grp"><summary><div class="bar"><div class="top"><span>${esc(g)} ›</span><span>${esc(money(v))} · ${Math.round(v/a.out*100)}%</span></div><div class="track"><i style="width:${v/groups[0][1]*100}%;background:${CATCOL[GNAMES.indexOf(g)%CATCOL.length]}"></i></div></div></summary>${subs.map(([k,x])=>`<div class="sub"><span>${esc(k)}</span><span>${esc(money(x))}</span></div>`).join('')}${mode==='year'?`<div class="sub"><span>Average per month</span><span>${esc(money(v/months))}</span></div>`:''}</details>`}).join('')}</div>`:'<div class="list"><div class="empty">No spending recorded.</div></div>';
+  // invested: by investment account and property item
+  const inv=[];list.forEach(t=>{const v=+t.amount||0;
+    if(t.type==='transfer'){if(isInv(t.to)&&!isInv(t.account))inv.push([acct(t.to)?.name||'Investment',v]);else if(isInv(t.account)&&!isInv(t.to))inv.push([acct(t.account)?.name||'Investment',-v])}
+    else if(isProp(t))inv.push([t.category==='Home loan'?'House loan repayment':t.category||'Property',v])});
+  const invItems=sum(inv).filter(([,v])=>v>0);
+  const insItems=sum(list.filter(isIns).map(t=>[t.category||'Insurance',+t.amount||0]));
+  const incItems=sum(list.filter(t=>t.type==='income').map(t=>[t.category||'Income',+t.amount||0]));
+  const incPrev=Object.fromEntries(sum(prev.filter(t=>t.type==='income').map(t=>[t.category||'Income',+t.amount||0])));
+  const gone=Object.keys(incPrev).filter(k=>!incItems.some(([x])=>x===k));
+  let incHtml=incItems.length?`<div class="cmp">${incItems.map(([k,v])=>`<div><span>${esc(k)}</span><b class="pos">${esc(money(v))}</b><small>${Math.round(v/a.inc*100)}% · ${incPrev[k]?chg(v,incPrev[k]):'new'}</small></div>`).join('')}${gone.map(k=>`<div><span>${esc(k)}</span><b style="color:var(--mute)">${esc(money(0))}</b><small>was ${esc(money(incPrev[k]))}</small></div>`).join('')}</div>`:'<div class="list"><div class="empty">No income recorded.</div></div>';
+  if(a.inc)incHtml+=`<p class="note">You kept ${Math.round((a.inc-a.out-a.ins)/a.inc*100)}% of your income after spending and insurance, and invested ${Math.round(a.inv/a.inc*100)}% of it.</p>`;
+  if(mode==='year'){const ms=Array.from({length:12},(_,i)=>{const k=yr+'-'+pad(i+1);return[k,list.filter(t=>t.type==='income'&&t.date.startsWith(k)).reduce((s2,t)=>s2+(+t.amount||0),0)]});
+    const mx=Math.max(1,...ms.map(x=>x[1])),withInc=ms.filter(x=>x[1]>0),best=withInc.slice().sort((x,y)=>y[1]-x[1])[0];
+    if(withInc.length)incHtml+=`<h2>Income each month</h2><div class="bars">${ms.map(([k,v])=>`<div class="bar"><div class="top"><span>${esc(new Date(k+'-01T00:00').toLocaleDateString('en-MY',{month:'short'}))}</span><span>${v?esc(money(v)):'–'}</span></div><div class="track"><i style="width:${v/mx*100}%;background:var(--in)"></i></div></div>`).join('')}</div><p class="note">Average per month with income: ${esc(money(a.inc/withInc.length))}. Best month: <b>${esc(mLabel(best[0]))}</b> at ${esc(money(best[1]))}.</p>`}
+  const share=a.inc?[['Spent',a.out,'var(--out)'],['Invested',Math.max(a.inv,0),'var(--inv)'],['Insurance',a.ins,'var(--ins)'],['Left over',Math.max(kept(a),0),'var(--in)']]:[];
+  let peak='';if(mode==='year'){const ms=Array.from({length:12},(_,i)=>{const k=yr+'-'+pad(i+1);return[k,totals(list.filter(t=>t.date.startsWith(k))).out]}).filter(x=>x[1]>0).sort((x,y)=>y[1]-x[1]);
+    if(ms.length)peak=`<p class="note">Highest spending month: <b>${esc(mLabel(ms[0][0]))}</b> at ${esc(money(ms[0][1]))}. Average spent per month with records: ${esc(money(a.out/months))}.</p>`}
+  return `<div class="an">
+  <h2>Analysis for ${esc(label)} <small>compared with ${esc(prevLabel)}</small></h2>
+  <div class="cmp">${rows.map(([k,n,o,c])=>`<div><span>${k}</span><b class="${c}">${esc(money(n))}</b><small>${o||n?chg(n,o)||'new':''}</small></div>`).join('')}</div>
+  ${share.length?`<h2>Where your income went</h2><div class="stack">${share.map(([k,v,c])=>`<i style="width:${Math.min(v/a.inc*100,100)}%;background:${c}"></i>`).join('')}</div><div class="legend" style="color:var(--mute)">${share.map(([k,v,c])=>`<span><span class="dot" style="background:${c}"></span>${k} <b style="color:var(--ink)">${Math.round(v/a.inc*100)}%</b></span>`).join('')}</div>`:''}
+  <h2>Spending by category <small>tap a group for details</small></h2>${grpHtml}${peak}
+  <h2>Invested <small>${esc(money(a.inv))}</small></h2>${bars(invItems,a.inv,'var(--inv)')}
+  <h2>Insurance <small>${esc(money(a.ins))}</small></h2>${bars(insItems,a.ins,'var(--ins)')}
+  <h2>Income by source <small>${esc(money(a.inc))}, compared with ${esc(prevLabel)}</small></h2>${incHtml}
+  </div>`;
+}
 
 /* ---------- navigation ---------- */
 function go(v){view=v;['home','records','calendar','accounts'].forEach(k=>$('v-'+k).hidden=k!==v);
@@ -440,6 +500,7 @@ const shift=d=>{
   if(view==='calendar'&&calMode==='day'){const x=new Date(selDay+'T00:00');x.setDate(x.getDate()+d);selDay=x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate());month=selDay.slice(0,7);render();snap();return}
   if(view==='calendar'&&calMode==='year')d*=12;
   const[y,m]=month.split('-').map(Number);const n=new Date(y,m-1+d,1);month=n.getFullYear()+'-'+pad(n.getMonth()+1);render();snap()};
+$('toAnalysis').onclick=()=>{calMode='month';go('calendar');setTimeout(()=>document.querySelector('.an')?.scrollIntoView({behavior:'smooth'}),50)};
 $('prev').onclick=()=>shift(-1);$('next').onclick=()=>shift(1);
 $('filters').addEventListener('click',e=>{const c=e.target.closest('.chip');if(c){filter=c.dataset.f;render()}});
 $('q').addEventListener('input',render);
